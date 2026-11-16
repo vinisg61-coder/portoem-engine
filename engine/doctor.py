@@ -48,17 +48,11 @@ def _wsl_hint() -> None:
     except FileNotFoundError:
         distros = []
     if distros:
-        log.info("WSL distributions available: " + ", ".join(distros))
+        log.info("WSL distributions available: " + ", ".join(distro for distro in distros))
     else:
         log.warn("no WSL distribution is registered")
-        log.info("the build needs real Linux; inside WSL run:")
-        log.info("  wsl --import portengine C:\\\\portengine-wsl "
-                 "C:\\\\Users\\\\Administrator\\\\Desktop\\\\cos17\\\\work\\\\"
-                 "alpine-minirootfs-3.23.4-x86_64.tar.gz")
-        log.info("  wsl -d portengine -u root -- apk add --no-cache python3 brotli "
-                 "e2fsprogs rsync findutils coreutils util-linux")
-        log.info("then: wsl -d portengine -u root -- python3 "
-                 "/mnt/c/Users/Administrator/Desktop/portengine/port.py build <profile>")
+    log.info("the engine needs real Linux (loop mounts, ext4, root);")
+    log.info("the supported environment is a GitHub Actions runner, see README.md")
 
 
 def _package_manager() -> str:

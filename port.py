@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """portengine - turn an OEM GSI into a device port, with an honest boot verdict.
 
-Linux-native. Run it inside the build distribution (WSL Alpine, a container, or
-a real Linux host):
+Designed to run inside GitHub Actions (see .github/workflows/build.yml), where a
+runner provides Linux, root and loop devices. It also runs on any Linux host:
 
     sudo python3 port.py doctor
-    python3 port.py new --gsi-url "<direct link>" --donor-zip ROM.zip
+    python3 port.py new --gsi-url "<direct link>" --donor-url "<direct link>"
     python3 port.py fetch  coloros17-a52sxq
     sudo python3 port.py probe coloros17-a52sxq --props
     sudo python3 port.py build coloros17-a52sxq
@@ -84,6 +84,16 @@ def cmd_fetch(args) -> int:
         return 2
     if args.device and args.device != profile.device:
         log.warn(f"profile targets {profile.device}, --device says {args.device}")
+
+    # Fail before downloading several gigabytes: a donor is mandatory and CI has
+    # no local files unless the profile points at a URL or at release volumes.
+    donor_known = bool(profile.donor.parts or args.donor_url
+                       or profile.donor.url or profile.donor_archive.is_file())
+    if not donor_known:
+        log.fail("no donor ROM available to the build\n"
+                 "  set [donor] url (or parts) in the profile, or pass --donor-url\n"
+                 "  to publish a local ROM once, run the split-input workflow")
+        return 2
 
     target = profile.gsi_archive
     if args.from_path:

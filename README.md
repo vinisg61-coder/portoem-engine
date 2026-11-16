@@ -176,6 +176,26 @@ upload is detected at download time rather than after flashing.
 **End users** should follow the manifest and verify the hash of the reassembled
 ZIP. **CI** only needs the profile to point at the volumes.
 
+### Getting a local-only ROM into CI
+
+A GSI usually has a public direct link. A donor ROM often lives only on your
+disk, and GitHub will not accept a >2 GiB asset, so the engine cannot receive the
+file itself. Two supported routes:
+
+1. **You have a URL** (vendor mirror, SourceForge, your own host): run
+   **split-input** with that URL and a tag such as `donor-a52sxq`. It downloads
+   the archive on a runner, splits it, publishes the volumes and prints the
+   `parts = [...]` block to paste into `[donor]`.
+2. **The ROM is only local**: upload it once to any host that serves direct
+   links (a private bucket with a presigned URL works), then use route 1. The
+   runner needs to be able to download it; nothing else about your machine is
+   involved.
+
+`fetch` fails immediately when neither a donor URL nor donor volumes exist, so a
+missing donor costs seconds instead of a 3.3 GB GSI download. The reference
+profile ships with `[donor] url` empty for that reason — supply it per run with
+the `donor_url` input or commit it after the first split.
+
 ### Disk space
 
 `ubuntu-latest` offers ~14 GB on `/`, which is not enough. `build.yml` deletes
