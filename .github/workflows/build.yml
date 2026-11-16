@@ -98,6 +98,7 @@ jobs:
 
       - name: Fetch inputs
         env:
+          GH_TOKEN: ${{ github.token }}
           GSI_URL: ${{ inputs.gsi_url }}
           GSI_SHA256: ${{ inputs.gsi_sha256 }}
           DONOR_URL: ${{ inputs.donor_url }}

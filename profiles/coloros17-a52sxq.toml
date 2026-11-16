@@ -29,11 +29,17 @@ product_candidates = ["system/product", "product"]
 [donor]
 name = "PixelOS 17 a52sxq"
 device_assert = "a52sxq"
-# CI has no local files. Either give a direct link:
-#   url = "https://host/PixelOS_a52sxq-17.0-....zip"
-# or upload the ZIP to a release and point at the volumes (see README):
-#   parts = ["gh:donor-a52sxq/PixelOS_a52sxq-17.0-....zip.part001", ...]
-# `local` only works when building on a machine that has the file.
+# The ROM is 2.5 GiB, above the release asset cap, so it is published as volumes
+# by `port.py upload --split` (or the split-input workflow). fetch reassembles
+# and verifies the SHA-256 of the whole archive before building.
+url = ""
+parts = [
+    "gh:donor-a52sxq/PixelOS_a52sxq-17.0-20261029-0744.zip.part001",
+    "gh:donor-a52sxq/PixelOS_a52sxq-17.0-20261029-0744.zip.part002",
+]
+size = 2553394572
+sha256 = "53fd1bb44ef04ab771d59c9e14eaab7566e65bf5b1af1594dfdd0d386505e3b0"
+# Only for a machine that already has the file; CI ignores it.
 local = ""
 dynamic = ["system", "product", "vendor", "odm"]
 device_images = ["boot.img", "dtbo.img", "vendor_boot.img"]

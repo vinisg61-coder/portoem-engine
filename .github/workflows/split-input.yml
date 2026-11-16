@@ -68,6 +68,7 @@ jobs:
           print(f"{dest} {dest.stat().st_size:,} bytes")
           PY
         env:
+          GH_TOKEN: ${{ github.token }}
           URL: ${{ inputs.url }}
           SHA256: ${{ inputs.sha256 }}
 

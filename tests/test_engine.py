@@ -60,13 +60,14 @@ class ProfileTests(unittest.TestCase):
     def test_donor_without_url_does_not_adopt_the_gsi(self):
         """Regression: the donor silently pointed at the GSI archive."""
         donorless = replace(self.profile,
-                            donor=replace(self.profile.donor, url="", local=""))
+                            donor=replace(self.profile.donor, url="", local="", parts=()))
         self.assertNotEqual(donorless.donor_archive, donorless.gsi_archive)
         self.assertTrue(donorless.donor_archive.name.endswith("-donor.zip"))
 
     def test_parts_survive_a_reload(self):
         self.assertEqual(self.profile.gsi.parts, ())
-        self.assertEqual(self.profile.donor.parts, ())
+        self.assertEqual(len(self.profile.donor.parts), 2)
+        self.assertTrue(all(item.startswith("gh:") for item in self.profile.donor.parts))
 
 
 class VerdictTests(unittest.TestCase):

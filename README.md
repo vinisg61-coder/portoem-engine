@@ -306,10 +306,12 @@ product_candidates = ["system/product", "product"]
 [donor]
 name = "PixelOS 17 a52sxq"
 device_assert = "a52sxq"
-# either a direct link…
-url = ""
-# …or volumes published by split-input:
-# parts = ["gh:donor-a52sxq/PixelOS…zip.part001", "gh:donor-a52sxq/PixelOS…zip.part002"]
+# set exactly one of these:
+url = ""                 # direct link to the ROM
+# parts = [              # …or volumes published by split-input / upload --split
+#     "gh:donor-a52sxq/PixelOS…zip.part001",
+#     "gh:donor-a52sxq/PixelOS…zip.part002",
+# ]
 dynamic = ["system", "product", "vendor", "odm"]
 device_images = ["boot.img", "dtbo.img", "vendor_boot.img"]
 

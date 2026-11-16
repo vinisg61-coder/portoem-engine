@@ -7,10 +7,13 @@ against the profile before anything is unpacked.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import shutil
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -24,6 +27,104 @@ _PROGRESS: dict[str, int] = {}
 
 class DownloadError(RuntimeError):
     pass
+
+
+def _token() -> str:
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "PORTENGINE_TOKEN"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _is_github(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    return host == "github.com" or host.endswith(".github.com")
+
+
+_ASSET_CACHE: dict[str, str] = {}
+
+
+def _auth_headers() -> dict[str, str]:
+    token = _token()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _api_json(url: str) -> dict:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    headers.update(_auth_headers())
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def _release_asset_api(url: str) -> str:
+    """Resolve a private release asset to an API download URL.
+
+    ``github.com/<owner>/<repo>/releases/download/<tag>/<asset>`` answers 404 for
+    a private repository even with a token. The API asset endpoint works and
+    redirects to a short-lived signed URL instead.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname != "github.com":
+        return ""
+    segments = [piece for piece in parts.path.split("/") if piece]
+    if len(segments) < 6 or segments[2:4] != ["releases", "download"]:
+        return ""
+    owner, repo, tag, asset = segments[0], segments[1], segments[4], segments[5]
+    key = f"{owner}/{repo}/{tag}/{asset}"
+    if key in _ASSET_CACHE:
+        return _ASSET_CACHE[key]
+    if not _token():
+        return ""
+    try:
+        release = _api_json(f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}")
+        listing = _api_json(
+            f"https://api.github.com/repos/{owner}/{repo}/releases/{release['id']}/assets"
+            "?per_page=100")
+    except (urllib.error.HTTPError, urllib.error.URLError, KeyError, ValueError):
+        return ""
+    for item in listing if isinstance(listing, list) else []:
+        if item.get("name") == asset:
+            resolved = (f"https://api.github.com/repos/{owner}/{repo}"
+                        f"/releases/assets/{item['id']}")
+            _ASSET_CACHE[key] = resolved
+            return resolved
+    return ""
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects but never leak the token to a different host.
+
+    GitHub release downloads redirect to a signed object-storage URL; sending the
+    bearer token there would break the signature, so the header is dropped the
+    moment the host changes.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_host = urllib.parse.urlsplit(req.full_url).hostname
+            new_host = urllib.parse.urlsplit(newurl).hostname
+            if old_host != new_host:
+                new.remove_header("Authorization")
+        return new
+
+
+def _open(url: str, *, range_from: int = 0):
+    """Open a URL, authenticating to GitHub when a token is available."""
+    if _token() and _is_github(url):
+        url = _release_asset_api(url) or url
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    token = _token()
+    if token and _is_github(url):
+        request.add_header("Authorization", f"Bearer {token}")
+        # Required for release assets: otherwise the API answers with JSON.
+        request.add_header("Accept", "application/octet-stream")
+    if range_from:
+        request.add_header("Range", f"bytes={range_from}-")
+    opener = urllib.request.build_opener(_SafeRedirect)
+    return opener.open(request, timeout=120)
 
 
 def sha256_file(path: Path, progress_label: str | None = None) -> str:
@@ -82,11 +183,9 @@ def _one_attempt(url: str, dest: Path, expected: int) -> None:
         dest.unlink()
         have = 0
 
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    if have:
-        request.add_header("Range", f"bytes={have}-")
+    request_url = url
     try:
-        response = urllib.request.urlopen(request, timeout=60)
+        response = _open(request_url, range_from=have)
     except urllib.error.HTTPError as error:
         if error.code == 416 and expected and have == expected:
             return
