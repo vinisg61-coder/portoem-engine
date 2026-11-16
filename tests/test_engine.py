@@ -1,0 +1,183 @@
+"""Unit tests that need no root, no loop device and no large files.
+
+Run with:
+
+    python3 -m unittest discover -s tests -v
+
+These cover the parts a build would otherwise only exercise after a 3 GB
+download: profile parsing, the verdict rules, the patch catalog and the release
+splitting logic.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from engine import patches as patchlib  # noqa: E402
+from engine import profile as profilelib  # noqa: E402
+from engine import publish as publishlib  # noqa: E402
+from engine import verdict as verdictlib  # noqa: E402
+from engine.verdict import Finding  # noqa: E402
+
+PROFILE = "coloros17-a52sxq"
+
+
+def _boot(hashes=(), notes="", verified_on=""):
+    return SimpleNamespace(
+        known_good_sha256=list(hashes),
+        notes=notes,
+        verified_on=verified_on,
+        matches=lambda digest: digest in hashes,
+    )
+
+
+class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.profile = profilelib.load(PROFILE)
+
+    def test_reference_profile_parses(self):
+        self.assertEqual(self.profile.id, PROFILE)
+        self.assertEqual(self.profile.slug, "coloros-17-a52sxq")
+        self.assertEqual(self.profile.device, "a52sxq")
+        self.assertEqual(self.profile.gsi.member, "system.img")
+
+    def test_every_selected_patch_exists(self):
+        registry = patchlib.load_registry()
+        missing = [item for item in self.profile.patches if item not in registry]
+        self.assertEqual(missing, [])
+
+    def test_donor_without_url_does_not_adopt_the_gsi(self):
+        """Regression: the donor silently pointed at the GSI archive."""
+        donorless = replace(self.profile,
+                            donor=replace(self.profile.donor, url="", local=""))
+        self.assertNotEqual(donorless.donor_archive, donorless.gsi_archive)
+        self.assertTrue(donorless.donor_archive.name.endswith("-donor.zip"))
+
+    def test_parts_survive_a_reload(self):
+        self.assertEqual(self.profile.gsi.parts, ())
+        self.assertEqual(self.profile.donor.parts, ())
+
+
+class VerdictTests(unittest.TestCase):
+    def test_clean_probe_is_only_likely(self):
+        result = verdictlib.compute([], probed=True)
+        self.assertEqual(result.status, verdictlib.LIKELY_BOOTS)
+        self.assertFalse(result.bootable_claim)
+
+    def test_unprobed(self):
+        result = verdictlib.compute([], probed=False)
+        self.assertEqual(result.status, verdictlib.UNPROBED)
+
+    def test_blocker_with_patch_is_needs_patches(self):
+        finding = Finding("HAL_MISSING", "blocker", "missing HAL", patches=("some-patch",))
+        result = verdictlib.compute([finding], applied=[], probed=True)
+        self.assertEqual(result.status, verdictlib.NEEDS_PATCHES)
+        self.assertEqual(result.uncovered, ["HAL_MISSING (missing HAL)"])
+
+    def test_blocker_neutralised_by_an_applied_patch(self):
+        finding = Finding("HAL_MISSING", "blocker", "missing HAL", patches=("p",))
+        result = verdictlib.compute([finding], applied=["p"], probed=True)
+        self.assertEqual(result.status, verdictlib.LIKELY_BOOTS)
+
+    def test_blocker_without_patch_is_no_known_fix(self):
+        finding = Finding("UNKNOWN", "blocker", "no idea")
+        result = verdictlib.compute([finding], probed=True)
+        self.assertEqual(result.status, verdictlib.NO_KNOWN_FIX)
+
+    def test_matching_hash_is_boot_verified(self):
+        digest = "a" * 64
+        profile = SimpleNamespace(boot=_boot([digest], notes="booted", verified_on="2026-11-16"))
+        result = verdictlib.compute([], profile=profile, built_sha256=digest, probed=True)
+        self.assertEqual(result.status, verdictlib.BOOT_VERIFIED)
+        self.assertTrue(result.bootable_claim)
+
+    def test_different_hash_is_not_boot_verified(self):
+        profile = SimpleNamespace(boot=_boot(["b" * 64]))
+        result = verdictlib.compute([], profile=profile, built_sha256="c" * 64, probed=True)
+        self.assertNotEqual(result.status, verdictlib.BOOT_VERIFIED)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_registry_has_the_reference_patches(self):
+        registry = patchlib.load_registry()
+        for patch_id in ("boot-bpf", "first-boot", "recovery-marker", "refresh-rate"):
+            self.assertIn(patch_id, registry)
+
+    def test_committed_archives_match_their_pins(self):
+        registry = patchlib.load_registry()
+        for patch in registry.values():
+            archive = patchlib.ARCHIVES / f"{patch.id}.zip"
+            if not archive.is_file():
+                continue
+            self.assertEqual(patchlib.digest(archive), patch.archive_sha256, patch.id)
+            self.assertEqual(archive.stat().st_size, patch.archive_size, patch.id)
+
+    def test_gh_url_expansion(self):
+        old = os.environ.get("GITHUB_REPOSITORY")
+        os.environ["GITHUB_REPOSITORY"] = "someone/repo"
+        try:
+            expanded = patchlib.expand_source("gh:patches-v1/boot-bpf.zip")
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_REPOSITORY", None)
+            else:
+                os.environ["GITHUB_REPOSITORY"] = old
+        self.assertEqual(
+            expanded,
+            "https://github.com/someone/repo/releases/download/patches-v1/boot-bpf.zip")
+
+    def test_plain_urls_are_untouched(self):
+        url = "https://example.invalid/a.zip"
+        self.assertEqual(patchlib.expand_source(url), url)
+
+    def test_patch_filters(self):
+        registry = patchlib.load_registry()
+        boot_bpf = registry["boot-bpf"]
+        self.assertTrue(boot_bpf.applies("coloros", "a52sxq"))
+        self.assertFalse(boot_bpf.applies("hyperos", "a52sxq"))
+        self.assertFalse(boot_bpf.applies("coloros", "other"))
+
+
+class SplitTests(unittest.TestCase):
+    def test_split_and_manifest_round_trip(self):
+        old_limit = publishlib.ASSET_LIMIT
+        publishlib.ASSET_LIMIT = 1000
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                package = Path(tmp) / "artifact.zip"
+                payload = bytes(range(256)) * 10  # 2560 bytes -> 3 volumes
+                package.write_bytes(payload)
+                digest = hashlib.sha256(payload).hexdigest()
+
+                parts = publishlib.split(package)
+                self.assertEqual(len(parts), 3)
+                self.assertEqual(b"".join(part.read_bytes() for part in parts), payload)
+
+                manifest = publishlib._write_manifest(package, parts, digest)
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual(data["sha256"], digest)
+                self.assertEqual(data["size"], len(payload))
+                self.assertEqual(len(data["parts"]), 3)
+                self.assertTrue(data["reassemble"].startswith("cat "))
+                for part in parts:
+                    self.assertEqual(
+                        hashlib.sha256(part.read_bytes()).hexdigest(),
+                        next(item["sha256"] for item in data["parts"]
+                             if item["name"] == part.name))
+        finally:
+            publishlib.ASSET_LIMIT = old_limit
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -36,7 +36,9 @@ def resolve_inputs(profile) -> tuple[Path, Path]:
     if not gsi.is_file():
         raise BuildError("GSI archive not found; run `port.py fetch %s` first" % profile.id)
     if not donor.is_file():
-        raise BuildError("donor ZIP not found; set donor.local in the profile")
+        raise BuildError(
+            "donor ZIP not found; set [donor] url (or parts) in the profile, "
+            "pass --donor-url, or publish it with `port.py upload --split`")
     return gsi, donor
 
 

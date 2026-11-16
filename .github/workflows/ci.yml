@@ -37,6 +37,9 @@ jobs:
           python3 port.py profiles
           python3 port.py status coloros17-a52sxq
 
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
       - name: Validate profiles and patch catalog
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}

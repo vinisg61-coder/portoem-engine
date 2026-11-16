@@ -139,7 +139,7 @@ manifest, commits the profile, and the next CI run picks it up.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push, PR | compiles, lints profiles and catalog, round-trips the patch archives, validates workflow YAML |
+| `ci.yml` | push, PR | compiles, runs the unit tests, lints profiles and catalog, round-trips the patch archives, validates workflow YAML |
 | `build.yml` | manual | fetch → probe → build → verify → (optionally) publish a release |
 | `patches.yml` | manual, `patches-*` tags | repacks and publishes the patch catalog as release assets |
 | `split-input.yml` | manual | splits an oversized GSI/donor into release volumes and prints the profile snippet |
@@ -434,6 +434,7 @@ profiles/                  one TOML per (OEM, device)
 patches/registry.toml      the patch catalog
 patches/archives/          committed patch ZIPs (source of truth for CI)
 patches/store/             unpacked working copies (gitignored)
+tests/                     root-free unit tests (run by ci.yml)
 .github/workflows/         ci, build, patches, split-input, mark-verified
 ```
 
