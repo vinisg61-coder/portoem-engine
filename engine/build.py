@@ -50,10 +50,11 @@ def extract_gsi(profile, gsi_archive: Path) -> Path:
         return target
     pristine = work / "gsi.img"
     if pristine.is_file():
-        # The probe already unpacked a pristine copy; copy it instead of
-        # unzipping 6.5 GiB again.
-        log.step(f"copying the pristine probe image to {target.name}")
-        shutil.copyfile(pristine, target)
+        # The probe already unpacked the pristine image. Adopt it instead of
+        # copying 6.5 GiB: the probe has finished, and a later standalone probe
+        # simply re-extracts from the ZIP.
+        log.step(f"adopting the pristine probe image as {target.name}")
+        pristine.rename(target)
         return target
     log.step(f"extracting {profile.gsi.member} from {gsi_archive.name}")
     temp = target.with_suffix(".img.part")
@@ -156,8 +157,8 @@ def build_vendor(profile, donor_zip: str) -> dict[str, Path]:
             continue
         pristine = work / f"probe-{part}.img"
         if pristine.is_file():
-            log.info(f"copying the pristine probe image to {image.name}")
-            shutil.copyfile(pristine, image)
+            log.info(f"adopting the pristine probe image as {image.name}")
+            pristine.rename(image)
             images[part] = image
             continue
         log.step(f"reconstructing donor {part}")

@@ -50,12 +50,6 @@ jobs:
   port:
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    env:
-      PORTENGINE_WORK: /mnt/portengine/work
-      PORTENGINE_OUT: /mnt/portengine/out
-      PORTENGINE_INPUTS: /mnt/portengine/inputs
-      PORTENGINE_CACHE: /mnt/portengine/cache
-      PORTENGINE_LOGS: /mnt/portengine/logs
 
     steps:
       - uses: actions/checkout@v4
@@ -64,21 +58,14 @@ jobs:
         run: |
           set -eux
           df -h /
-          # The stock image only leaves ~14 GiB on /. A 6.5 GiB GSI plus its
-          # extracted copy and the output package do not fit there.
+          # The stock image leaves ~14 GiB free. A 3.4 GiB GSI, a 2.5 GiB donor,
+          # a 6.5 GiB extracted image and the output package do not fit there.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
                       /usr/local/share/boost /opt/hostedtoolcache \
                       /usr/share/swift /usr/local/.ghcup
           sudo apt-get clean
           docker image prune --all --force || true
           df -h /
-
-      - name: Prepare scratch volume
-        run: |
-          set -eux
-          sudo mkdir -p /mnt/portengine
-          sudo chown -R "$USER":"$(id -gn)" /mnt/portengine
-          df -h /mnt
 
       - name: Install build tools
         run: |
@@ -90,8 +77,11 @@ jobs:
           brotli --version
           resize2fs -V 2>&1 | head -1 || true
 
+      # NOTE: recent sudo builds ignore -E, so every privileged engine command
+      # passes the variables it needs explicitly (env VAR=value) instead of
+      # relying on the environment surviving across sudo.
       - name: Doctor
-        run: sudo -E python3 port.py doctor
+        run: sudo python3 port.py doctor
 
       - name: Show profile
         run: python3 port.py status "${{ inputs.profile }}"
@@ -110,13 +100,13 @@ jobs:
           [ -n "$GSI_SHA256" ] && args+=(--gsi-sha256 "$GSI_SHA256")
           [ -n "$DONOR_URL" ] && args+=(--donor-url "$DONOR_URL")
           [ -n "$DONOR_SHA256" ] && args+=(--donor-sha256 "$DONOR_SHA256")
-          python3 port.py fetch "${{ inputs.profile }}" "${args[@]}"
+          sudo env GH_TOKEN="$GH_TOKEN" python3 port.py fetch \
+            "${{ inputs.profile }}" "${args[@]}"
 
       - name: Compatibility pre-flight
-        id: probe
         run: |
           set +e
-          sudo -E python3 port.py probe "${{ inputs.profile }}" --props
+          sudo python3 port.py probe "${{ inputs.profile }}" --props
           code=$?
           set -e
           # 0 = likely bootable, 2 = blocking findings. Both are valid outcomes;
@@ -125,14 +115,14 @@ jobs:
 
       - name: Build
         if: inputs.mode == 'build'
-        run: sudo -E python3 port.py build "${{ inputs.profile }}" --props
+        run: sudo python3 port.py build "${{ inputs.profile }}" --props
 
       - name: Verify the package end to end
         if: inputs.mode == 'build'
         run: |
           set -eux
-          pkg=$(ls -1 "$PORTENGINE_OUT"/*.zip | head -1)
-          sudo -E python3 port.py verify "$pkg" --profile "${{ inputs.profile }}" --full
+          pkg=$(ls -1 out/*.zip | head -1)
+          sudo python3 port.py verify "$pkg" --profile "${{ inputs.profile }}" --full
 
       - name: Summarise
         if: always()
@@ -140,8 +130,13 @@ jobs:
           {
             echo "## portengine · ${{ inputs.profile }}"
             echo
-            if ls -1 "$PORTENGINE_OUT"/*.BOOT-STATUS.txt >/dev/null 2>&1; then
-              sed -n '1,40p' "$PORTENGINE_OUT"/*.BOOT-STATUS.txt
+            if ls -1 out/*.BOOT-STATUS.txt >/dev/null 2>&1; then
+              sed -n '1,40p' out/*.BOOT-STATUS.txt
+            elif ls -1 work/*/probe-result.json >/dev/null 2>&1; then
+              echo "Probe only; no package was built."
+              echo '```json'
+              cat work/*/probe-result.json
+              echo '```'
             else
               echo "No package was produced. See the run log and the artifacts."
             fi
@@ -153,10 +148,10 @@ jobs:
         with:
           name: reports-${{ inputs.profile }}-${{ github.run_number }}
           path: |
-            /mnt/portengine/logs/*.log
-            /mnt/portengine/work/*/*-facts.json
-            /mnt/portengine/work/*/probe-result.json
-            /mnt/portengine/out/*.BOOT-STATUS.*
+            logs/*.log
+            work/*/*-facts.json
+            work/*/probe-result.json
+            out/*.BOOT-STATUS.*
           if-no-files-found: warn
           retention-days: 30
 
@@ -166,8 +161,8 @@ jobs:
         with:
           name: ${{ inputs.profile }}-${{ github.run_number }}
           path: |
-            /mnt/portengine/out/*.zip
-            /mnt/portengine/out/*.zip.sha256
+            out/*.zip
+            out/*.zip.sha256
           compression-level: 0
           retention-days: 14
 
@@ -179,5 +174,6 @@ jobs:
           set -eux
           tag="${{ inputs.release_tag }}"
           [ -n "$tag" ] || tag="${{ inputs.profile }}-${{ github.run_number }}"
-          pkg=$(ls -1 "$PORTENGINE_OUT"/*.zip | head -1)
-          python3 port.py publish "$pkg" --tag "$tag" --split --repo "$GITHUB_REPOSITORY"
+          pkg=$(ls -1 out/*.zip | head -1)
+          sudo env GH_TOKEN="$GH_TOKEN" python3 port.py publish "$pkg" \
+            --tag "$tag" --split --repo "$GITHUB_REPOSITORY"

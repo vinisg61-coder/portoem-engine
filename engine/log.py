@@ -1,7 +1,9 @@
 """Console + file logging for the port engine.
 
 Every command opens one log file under ``logs/`` so a build can be audited
-later without re-reading the console scrollback.
+later without re-reading the console scrollback. The location follows
+``PORTENGINE_LOGS``; when it is not writable (for example a checkout owned by
+another user), logging degrades to the console instead of failing the command.
 """
 
 from __future__ import annotations
@@ -10,8 +12,7 @@ import datetime as _dt
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-LOG_DIR = ROOT / "logs"
+from .paths import LOGS
 
 _PREFIX = {
     "step": "==",
@@ -27,11 +28,17 @@ class _Log:
         self._file = None
         self.path: Path | None = None
 
-    def open(self, name: str) -> "Path":
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
+    def open(self, name: str) -> Path | None:
         stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        self.path = LOG_DIR / f"{stamp}-{name}.log"
-        self._file = self.path.open("w", encoding="utf-8")
+        try:
+            LOGS.mkdir(parents=True, exist_ok=True)
+            self.path = LOGS / f"{stamp}-{name}.log"
+            self._file = self.path.open("w", encoding="utf-8")
+        except OSError:
+            self.path = None
+            self._file = None
+            print(f"[!!] {LOGS} is not writable; logging to the console only",
+                  flush=True)
         return self.path
 
     def close(self) -> None:

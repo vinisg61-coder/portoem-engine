@@ -37,8 +37,12 @@ INPUTS = _resolve("PORTENGINE_INPUTS", ROOT / "inputs")
 
 
 def ensure_dirs() -> None:
+    """Best-effort creation: a read-only checkout must not abort a read-only command."""
     for directory in (PROFILES, STORE, CACHE, ARCHIVES, OUT, WORK, LOGS, INPUTS):
-        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
 
 
 def build_work(profile_id: str) -> Path:
