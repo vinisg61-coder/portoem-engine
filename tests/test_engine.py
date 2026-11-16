@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from engine import patches as patchlib  # noqa: E402
+from engine import fetch as fetchlib  # noqa: E402
 from engine import profile as profilelib  # noqa: E402
 from engine import publish as publishlib  # noqa: E402
 from engine import verdict as verdictlib  # noqa: E402
@@ -178,6 +179,45 @@ class SplitTests(unittest.TestCase):
                              if item["name"] == part.name))
         finally:
             publishlib.ASSET_LIMIT = old_limit
+
+
+class DownloadTests(unittest.TestCase):
+    """The download path used by ``split-input`` and by a plain build."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.source = self.root / "payload.zip"
+        self.payload = bytes(range(256)) * 40
+        self.source.write_bytes(self.payload)
+        self.url = self.source.as_uri()
+        self.digest = hashlib.sha256(self.payload).hexdigest()
+        self.retries = fetchlib.RETRIES
+        fetchlib.RETRIES = 1  # no backoff sleeps in the failure case
+
+    def tearDown(self):
+        fetchlib.RETRIES = self.retries
+        self.tmp.cleanup()
+
+    def test_copies_and_verifies(self):
+        dest = self.root / "out" / "payload.zip"
+        path = fetchlib.download(self.url, dest, expected_sha256=self.digest)
+        self.assertEqual(path.read_bytes(), self.payload)
+        self.assertFalse(dest.with_name(dest.name + ".part").exists())
+
+    def test_a_complete_existing_file_is_reused(self):
+        dest = self.root / "out" / "payload.zip"
+        dest.parent.mkdir()
+        dest.write_bytes(self.payload)
+        path = fetchlib.download(self.url, dest, expected_sha256=self.digest)
+        self.assertEqual(path.read_bytes(), self.payload)
+
+    def test_a_bad_hash_is_rejected(self):
+        dest = self.root / "out" / "payload.zip"
+        with self.assertRaises(fetchlib.DownloadError):
+            fetchlib.download(self.url, dest, expected_sha256="0" * 64)
+        # The unverified payload must never be left behind under its real name.
+        self.assertFalse(dest.exists())
 
 
 if __name__ == "__main__":
