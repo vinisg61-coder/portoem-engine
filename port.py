@@ -26,7 +26,7 @@ from engine import gh as ghlib
 from engine import lint as lintlib
 from engine import publish as publishlib
 from engine import scaffold, verify as verifylib, verdict as verdictlib
-from engine.paths import OUT, build_work, ensure_dirs
+from engine.paths import INPUTS, OUT, build_work, ensure_dirs
 
 
 def _profile(identifier: str):
@@ -289,6 +289,28 @@ def cmd_parts(args) -> int:
     log.block(json.dumps({k: v for k, v in result.items() if k != "toml"}, indent=2))
     log.block(f"\nPaste this inside [{args.key}] in the profile:\n\n```toml\n"
               + result["toml"] + "\n```")
+    if args.emit:
+        target = Path(args.emit)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(result["toml"], encoding="utf-8")
+    return 0
+
+
+def cmd_download(args) -> int:
+    """Download one archive and print the final path as the last stdout line."""
+    name = args.name or Path(args.url.split("?")[0].rsplit("/", 1)[-1]).name
+    if not name:
+        log.fail("cannot infer a file name from the URL; pass --name")
+        return 2
+    dest = Path(args.dir) / name
+    try:
+        path = fetch.download(args.url, dest, expected_sha256=args.sha256,
+                              mirrors=tuple(args.mirror))
+    except fetch.DownloadError as error:
+        log.fail(str(error))
+        return 1
+    log.ok(f"{path} ({path.stat().st_size:,} bytes)")
+    log.block(str(path))
     return 0
 
 
@@ -448,7 +470,19 @@ def main(argv: list[str] | None = None) -> int:
     parts_cmd.add_argument("--tag", required=True)
     parts_cmd.add_argument("--repo", default="")
     parts_cmd.add_argument("--key", default="parts", help="profile key to emit (parts/gsi/donor)")
+    parts_cmd.add_argument("--emit", default="",
+                           help="write the TOML snippet to this file (for CI summaries)")
     parts_cmd.set_defaults(func=cmd_parts)
+
+    download_cmd = sub.add_parser(
+        "download", help="download a GSI/donor archive; the path is the last line")
+    download_cmd.add_argument("url")
+    download_cmd.add_argument("--dir", default=str(INPUTS), help="destination directory")
+    download_cmd.add_argument("--name", default="", help="file name (default: from the URL)")
+    download_cmd.add_argument("--sha256", default="", help="expected SHA-256 of the archive")
+    download_cmd.add_argument("--mirror", action="append", default=[],
+                              help="fallback URL, can be repeated")
+    download_cmd.set_defaults(func=cmd_download)
 
     upload_cmd = sub.add_parser(
         "upload", help="upload a file to a release without the gh CLI")

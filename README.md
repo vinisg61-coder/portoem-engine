@@ -187,14 +187,28 @@ private asset) and drops the token as soon as GitHub redirects to storage.
 
 ### Getting a local-only ROM into CI
 
-A GSI usually has a public direct link. A donor ROM often lives only on your
-disk, and GitHub will not accept a >2 GiB asset, so the engine cannot receive the
-file itself. Two supported routes:
+Both inputs — the GSI **and** the donor ROM — go through the same route. A
+GSI usually has a public direct link, but downloading it on every run ties the
+build to that host (SourceForge throttles, mirrors expire); publishing it once
+makes builds depend only on GitHub.
+
+Two supported routes:
 
 1. **You have a URL** (vendor mirror, SourceForge, your own host): run
-   **split-input** with that URL and a tag such as `donor-a52sxq`. It downloads
-   the archive on a runner, splits it, publishes the volumes and prints the
-   `parts = [...]` block to paste into `[donor]`.
+   **split-input** with that URL, a tag such as `gsi-coloros17` or
+   `donor-a52sxq`, and `key` = the profile table. It downloads the archive on a
+   runner, splits it, publishes the volumes and prints the `parts = [...]`
+   block to paste into `[gsi]` or `[donor]`:
+
+   ```sh
+   gh workflow run split-input.yml \
+     -f url=https://…/ColorOS-17-….zip \
+     -f tag=gsi-coloros17 -f key=gsi \
+     -f sha256=2842e697…ef64
+   ```
+
+   Or from the Actions tab: **split-input → Run workflow**. The printed block
+   goes into the profile verbatim; nothing else changes.
 2. **The ROM is only local**: publish it once from any machine with a token —
    this uploads only, it does not build:
 
@@ -207,10 +221,14 @@ file itself. Two supported routes:
    the same `parts = [...]` block. No `gh` CLI and no Linux tools are needed;
    splitting is plain file I/O. After that the build runs entirely on GitHub.
 
+`port.py download <url> --dir inputs/<tag>` is the piece `split-input` uses: it
+resumes, falls back to mirrors, verifies the SHA-256 and prints the path as the
+last line, so a shell can chain it.
+
 `fetch` fails immediately when neither a donor URL nor donor volumes exist, so a
 missing donor costs seconds instead of a 3.3 GB GSI download. The reference
-profile pins the published volumes, so a plain dispatch of `build.yml` works
-with no extra inputs.
+profile pins the published donor volumes, so a plain dispatch of `build.yml`
+works with no extra inputs.
 
 ### Flashing
 
@@ -438,6 +456,7 @@ port.py status      <profile>            # inputs, patches, last verdict
 port.py lint        [--full]             # repo self-check (runs in CI)
 port.py fetch       <profile> [--gsi-url …] [--donor-url …] [--from path]
 port.py probe       <profile> [--quick] [--props]
+port.py download    <url> [--dir DIR] [--sha256 …] [--mirror …]  # prints the path
 port.py patches     <profile> [--list [--urls]] [--fetch] [--pack --tag patches-v1]
 port.py build       <profile> [--props]
 port.py verify      <pkg.zip> --profile <profile> [--full]
