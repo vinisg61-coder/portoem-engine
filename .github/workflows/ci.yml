@@ -1,0 +1,79 @@
+name: ci
+
+# Cheap, fast checks. Nothing here needs root, a loop device or a multi-gigabyte
+# download, so it runs on every push and pull request in well under a minute.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile every module
+        run: python3 -m compileall -q engine port.py
+
+      - name: CLI smoke test
+        run: |
+          set -eux
+          python3 port.py --help > /dev/null
+          python3 port.py profiles
+          python3 port.py status coloros17-a52sxq
+
+      - name: Validate profiles and patch catalog
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 port.py lint
+
+      - name: Round-trip the patch archives
+        # Unpack the committed archives into the cache, repack them, and compare.
+        # Proves the registry hashes and the shipped archives agree, so a build
+        # cannot fail on a patch long after the GSI download finished.
+        run: |
+          set -eux
+          python3 port.py patches coloros17-a52sxq --fetch
+          python3 port.py patches coloros17-a52sxq --pack
+          git diff --exit-code -- patches/archives
+
+  workflows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate workflow syntax
+        run: |
+          set -eux
+          python3 -m pip install --quiet pyyaml
+          python3 - <<'PY'
+          import pathlib, sys, yaml
+          bad = 0
+          for path in sorted(pathlib.Path(".github/workflows").glob("*.yml")):
+              try:
+                  yaml.safe_load(path.read_text(encoding="utf-8"))
+                  print(f"ok   {path}")
+              except Exception as error:
+                  bad += 1
+                  print(f"FAIL {path}: {error}")
+          sys.exit(1 if bad else 0)
+          PY

@@ -1,0 +1,94 @@
+# Patch catalog for portengine.
+#
+# This is the "download system": a patch is a bundle of files plus the metadata
+# needed to place them (mode, owner, SELinux label, expected base content).
+#
+# Resolution order for a selected patch:
+#   1. patches/store/<id>/          already unpacked and verified
+#   2. patches/archives/<id>.zip    committed to this repo (used by CI)
+#   3. archive_url                  release asset, verified against archive_sha256
+#
+# `gh:<tag>/<file>` expands to
+#   https://github.com/<meta.repository>/releases/download/<tag>/<file>
+# where the repository comes from GITHUB_REPOSITORY in Actions, or from [meta].
+#
+# Repack after editing a store:
+#   python3 port.py patches <profile> --pack      # prints the new hashes
+#
+# boot_impact: required    -> the port does not boot without it
+#              recommended -> known breakage if missing
+#              optional    -> cosmetic / feature level
+#
+# oem / devices are filters: empty means "any".
+
+[meta]
+# Set this once to "owner/repo" so gh: URLs also work outside GitHub Actions.
+repository = ""
+
+[patch.boot-bpf]
+title = "BPF loader, netd, connectivity and camera metadata for a 5.4 kernel"
+boot_impact = "required"
+oem = ["coloros"]
+devices = ["a52sxq"]
+target = "vendor"
+notes = """The GSI ships a modern tethering APEX whose nbpfloader speaks a BPF map
+layout the SM7325 kernel does not expose. These files are bind-mounted over the
+APEX at post-fs-data time. Validated on hardware: without them the device boot
+loops before netd starts."""
+archive_url = "gh:patches-v1/boot-bpf.zip"
+archive_sha256 = "aefb07bd76016dbb22bcecc56e5f2d8fc095610921a76f86c1b336fdda1c1284"
+archive_size = 18557771
+files = [
+    { src = "cos17-netbpfload", dst = "etc/cos17-netbpfload", mode = 0o750, label = "bpfloader_exec", sha256 = "658d9b4b6bcca65171906587ee0bec858a94afae4dcfec75c888b5081fba8f46" },
+    { src = "cos17-netd.o", dst = "etc/cos17-netd.o", mode = 0o644, label = "system_file", sha256 = "6e6f1316f2957f03ccea88ca42f90ec0b31ace78725d501a62d13f4ed7e7dc77" },
+    { src = "cos17-service-connectivity.jar", dst = "etc/cos17-service-connectivity.jar", mode = 0o644, label = "system_file", sha256 = "da36a10385d87263ffa589a389ea35d1f8e1335addad23ba678130d70118c5f7" },
+    { src = "cos17-services.jar", dst = "etc/cos17-services.jar", mode = 0o644, label = "system_file", sha256 = "c6b526dbd0580b8e7ad4af7398edf1869b562de933e2959f70542b2d8116949c" },
+    { src = "zz_cos17_netbpfload.rc", dst = "etc/init/zz_cos17_netbpfload.rc", mode = 0o644, label = "vendor_configs_file", sha256 = "63f0b5c827bdce3adeaafc5ecc8a630625655bf86a772ea1850f641edcf0d239" },
+    { src = "libcamera_metadata.so", dst = "lib64/libcamera_metadata.so", mode = 0o644, label = "vendor_file", sha256 = "0db1fcff80d32c74d1a1f258e07ad3cc7b3d1cfccb1aa88d9fe6417e6050e83d" },
+]
+
+[patch.first-boot]
+title = "First-boot defaults: skip the broken Setup Wizard, set locale and refresh rates"
+boot_impact = "required"
+oem = ["coloros"]
+devices = ["a52sxq"]
+target = "vendor"
+notes = """The GSI has no legacy gservices provider, so the Google Setup Wizard crashes
+on a factory reset. This reaps it for an unprovisioned user 0 and opens the OEM
+launcher instead of leaving the device at a black screen."""
+archive_url = "gh:patches-v1/first-boot.zip"
+archive_sha256 = "6208ac2d71a003401933bc43ce4be99fc5557d4ea60508ec21b618ee04b6281a"
+archive_size = 918
+files = [
+    { src = "cos17-first-boot.sh", dst = "etc/cos17-first-boot.sh", mode = 0o644, label = "vendor_configs_file", sha256 = "703689b57da8670970593f5a7b2257591ee51d4c4081f3d601fe88e919a33c89" },
+    { src = "zz_cos17_first_boot.rc", dst = "etc/init/zz_cos17_first_boot.rc", mode = 0o644, label = "vendor_configs_file", sha256 = "d891f564554578c2ca8e323db411c2958bb6f5d409071c7cd4228d228231702a" },
+]
+
+[patch.recovery-marker]
+title = "Clear the recovery boot marker before reporting success"
+boot_impact = "optional"
+oem = ["coloros"]
+devices = ["a52sxq"]
+target = "installer"
+notes = """Runs a verifier script at the end of installation so a half-flashed device
+does not boot straight back into recovery."""
+archive_url = "gh:patches-v1/recovery-marker.zip"
+archive_sha256 = "e10e4a9cd49557aacda58df4eb3dbfd088e2e71110871bd07cb7d9d850fe7b75"
+archive_size = 532
+installer = { src = "clear-recovery-marker.sh", dest = "cos17/clear-recovery-marker.sh" }
+
+[patch.refresh-rate]
+title = "Expose the 120 Hz selector in ColorOS display settings"
+boot_impact = "optional"
+oem = ["coloros"]
+devices = ["a52sxq"]
+target = "system"
+notes = """Replaces the feature configuration with the variant that advertises the
+refresh-rate selector. The expected base hash pins the original file so the patch
+refuses to apply to an unexpected build."""
+archive_url = "gh:patches-v1/refresh-rate.zip"
+archive_sha256 = "3ec131fc269e82e8d8755b4d85691cd23fd8effdab6ac3fb52aac2d685d9bc13"
+archive_size = 390
+files = [
+    { src = "features-enabled.xml", dst = "system_ext/etc/permissions/com.oplus.features_config.xml", mode = 0o644, label = "system_file", sha256 = "e5664c9c6760e2b606e287ac6d04a99146bd091ed3be2b7befed61600c94cf80", replace = true, replaces_sha256 = "8c839a7370f79972a6b4e44309ddf0da64d8c03a2c072ff046040739b07600ba" },
+]

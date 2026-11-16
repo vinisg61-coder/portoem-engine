@@ -1,0 +1,49 @@
+# ColorOS 17 on the Galaxy A52s 5G (SM-A528B / a52sxq)
+#
+# Reference profile: the build it describes completed a real boot on hardware.
+# Keep it as the baseline when adding other OEMs or devices.
+
+id = "coloros17-a52sxq"
+oem = "coloros"
+oem_version = "17"
+device = "a52sxq"
+device_name = "Galaxy A52s 5G"
+banner = "ColorOS 17 port - Galaxy A52s 5G"
+patches = ["recovery-marker", "refresh-rate", "boot-bpf", "first-boot"]
+
+[gsi]
+name = "ColorOS 17 PLK110 (AxisGSI)"
+# Direct download link. If the host ever disappears, upload the archive to a
+# release and use `parts = ["gh:<tag>/<file>.part001", ...]` instead.
+url = "https://downloads.sourceforge.net/project/axisgsiupdates/coloros/ColorOS-17-PLK110-1789230075256-18092026-AxisGSI.zip"
+mirrors = [
+    "https://netix.dl.sourceforge.net/project/axisgsiupdates/coloros/ColorOS-17-PLK110-1789230075256-18092026-AxisGSI.zip",
+    "https://master.dl.sourceforge.net/project/axisgsiupdates/coloros/ColorOS-17-PLK110-1789230075256-18092026-AxisGSI.zip",
+]
+size = 3369547979
+sha256 = "2842e697e30a04513050eefbf295e1f7911733ef9d7e964a028ec91e75efef64"
+member = "system.img"
+kind = "ext4"
+product_candidates = ["system/product", "product"]
+
+[donor]
+name = "PixelOS 17 a52sxq"
+device_assert = "a52sxq"
+# CI has no local files. Either give a direct link:
+#   url = "https://host/PixelOS_a52sxq-17.0-....zip"
+# or upload the ZIP to a release and point at the volumes (see README):
+#   parts = ["gh:donor-a52sxq/PixelOS_a52sxq-17.0-....zip.part001", ...]
+# `local` only works when building on a machine that has the file.
+local = ""
+dynamic = ["system", "product", "vendor", "odm"]
+device_images = ["boot.img", "dtbo.img", "vendor_boot.img"]
+
+[build]
+ext4_features = "^orphan_file,^metadata_csum_seed,^has_journal"
+
+[boot]
+# Filled by `port.py mark-verified` (or the mark-verified workflow) after a
+# build boots on hardware. Only a matching artifact hash yields BOOT-VERIFIED.
+known_good_sha256 = []
+verified_on = ""
+notes = ""

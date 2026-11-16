@@ -1,0 +1,94 @@
+name: mark-verified
+
+# Closes the loop between "this package booted on my phone" and "the engine may
+# claim BOOT-VERIFIED".
+#
+# Nothing infers a boot. You flash the artifact, watch it reach the lock screen,
+# then record that artifact's SHA-256 here. The profile is committed, so every
+# later build that reproduces the same bytes is reported as verified and every
+# other build keeps its honest verdict.
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Profile id"
+        required: true
+        default: coloros17-a52sxq
+      sha256:
+        description: "SHA-256 of the artifact that booted"
+        required: true
+      notes:
+        description: "What you observed (device model, kernel, first boot time…)"
+        required: true
+        default: "booted to the lock screen on physical hardware"
+      release_tag:
+        description: "Optional: read the hash from this release instead"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the hash
+        id: digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha256 }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -eux
+          sha="$INPUT_SHA"
+          if [ -z "$sha" ] && [ -n "$TAG" ]; then
+            # A split release publishes <name>.manifest.json with the real hash.
+            asset=$(gh release view "$TAG" --json assets --jq '.assets[].name' \
+                    | grep 'manifest.json$' | head -1)
+            [ -n "$asset" ] || { echo "no manifest in $TAG"; exit 1; }
+            gh release download "$TAG" --pattern "$asset" --dir /tmp/manifest
+            sha=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['sha256'])" \
+                  "/tmp/manifest/$asset")
+          fi
+          case "$sha" in
+            *[!0-9a-fA-F]*|"") echo "invalid sha256: $sha"; exit 1 ;;
+          esac
+          [ "${#sha}" -eq 64 ] || { echo "sha256 must be 64 hex characters"; exit 1; }
+          echo "sha256=${sha,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Record the evidence
+        run: |
+          set -eux
+          python3 port.py mark-verified "${{ inputs.profile }}" \
+            --sha256 "${{ steps.digest.outputs.sha256 }}" \
+            --date "$(date -u +%F)" \
+            --notes "${{ inputs.notes }}"
+
+      - name: Commit the profile
+        run: |
+          set -eux
+          git config user.name  "portengine-bot"
+          git config user.email "portengine-bot@users.noreply.github.com"
+          git add profiles/
+          git diff --cached --quiet && { echo "profile already recorded this hash"; exit 0; }
+          git commit -m "boot: ${{ inputs.profile }} verified as ${{ steps.digest.outputs.sha256 }}"
+          git push origin HEAD:main
+
+      - name: Summarise
+        run: |
+          {
+            echo "## BOOT-VERIFIED recorded"
+            echo
+            echo "- profile: \`${{ inputs.profile }}\`"
+            echo "- artifact: \`${{ steps.digest.outputs.sha256 }}\`"
+            echo "- notes: ${{ inputs.notes }}"
+          } >> "$GITHUB_STEP_SUMMARY"

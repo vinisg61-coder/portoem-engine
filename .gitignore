@@ -1,0 +1,23 @@
+# Build scratch: multi-gigabyte images, never part of the repository.
+work/
+out/
+inputs/
+logs/
+.portengine/
+
+# Patch cache. patches/archives/ is the committed source of truth; the store is
+# only an unpacked working copy.
+patches/store/
+patches/cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

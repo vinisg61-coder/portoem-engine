@@ -1,0 +1,72 @@
+name: patches
+
+# Hosts the patch catalog as release assets.
+#
+# The committed archives in patches/archives/ are already enough for builds:
+# CI prefers them over the network. Publishing exists so a user can point a
+# registry at `gh:<tag>/<file>` and so the catalog is discoverable next to the
+# builds it belongs to.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish the catalog under"
+        required: true
+        default: patches-v1
+      dry_run:
+        description: "Pack and validate only, do not upload"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "patches-*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Repack deterministically
+        run: |
+          set -eux
+          python3 port.py patches coloros17-a52sxq --fetch
+          python3 port.py patches coloros17-a52sxq --pack --tag "${{ inputs.tag || github.ref_name }}"
+          git diff --exit-code -- patches/archives
+
+      - name: Fail when a registry hash drifts
+        run: python3 port.py lint
+
+      - name: Publish the archives
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          tag="${{ inputs.tag || github.ref_name }}"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --title "Patch catalog $tag" \
+              --notes "Declarative port patches. Each archive is hash-pinned in patches/registry.toml."
+          gh release upload "$tag" patches/archives/*.zip --clobber
+
+      - name: Summarise
+        run: |
+          {
+            echo "## Patch catalog"
+            echo
+            echo "| patch | size | sha256 |"
+            echo "| --- | ---: | --- |"
+            python3 - <<'PY'
+          import hashlib, pathlib
+          for path in sorted(pathlib.Path("patches/archives").glob("*.zip")):
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              print(f"| `{path.stem}` | {path.stat().st_size:,} | `{digest[:16]}…` |")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"

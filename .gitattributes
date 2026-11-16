@@ -1,0 +1,12 @@
+# Artifacts are binary and must never be line-ending converted, or their pinned
+# SHA-256 values stop matching.
+*.zip           binary
+*.img           binary
+*.bin           binary
+*.part[0-9]*    binary
+*.manifest.json text eol=lf
+*.toml          text eol=lf
+*.py            text eol=lf
+*.sh            text eol=lf
+*.yml           text eol=lf
+*.md            text eol=lf

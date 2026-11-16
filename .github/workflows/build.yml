@@ -1,0 +1,182 @@
+name: build
+
+# The whole engine runs on GitHub: one workflow turns a GSI link into a
+# flashable package plus a documented boot verdict.
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Profile id (see profiles/)"
+        required: true
+        default: coloros17-a52sxq
+      mode:
+        description: "What to do"
+        type: choice
+        options: [probe, build]
+        default: build
+      gsi_url:
+        description: "Override the GSI direct download link (empty = profile)"
+        required: false
+        default: ""
+      gsi_sha256:
+        description: "Override the pinned GSI SHA-256 (empty = profile)"
+        required: false
+        default: ""
+      donor_url:
+        description: "Override the donor ROM direct download link (empty = profile)"
+        required: false
+        default: ""
+      donor_sha256:
+        description: "Override the donor SHA-256 (empty = profile)"
+        required: false
+        default: ""
+      publish:
+        description: "Upload the package as a GitHub release"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (empty = <profile>-<run number>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ inputs.profile }}
+  cancel-in-progress: false
+
+jobs:
+  port:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PORTENGINE_WORK: /mnt/portengine/work
+      PORTENGINE_OUT: /mnt/portengine/out
+      PORTENGINE_INPUTS: /mnt/portengine/inputs
+      PORTENGINE_CACHE: /mnt/portengine/cache
+      PORTENGINE_LOGS: /mnt/portengine/logs
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          set -eux
+          df -h /
+          # The stock image only leaves ~14 GiB on /. A 6.5 GiB GSI plus its
+          # extracted copy and the output package do not fit there.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache \
+                      /usr/share/swift /usr/local/.ghcup
+          sudo apt-get clean
+          docker image prune --all --force || true
+          df -h /
+
+      - name: Prepare scratch volume
+        run: |
+          set -eux
+          sudo mkdir -p /mnt/portengine
+          sudo chown -R "$USER":"$(id -gn)" /mnt/portengine
+          df -h /mnt
+
+      - name: Install build tools
+        run: |
+          set -eux
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            python3 brotli e2fsprogs rsync dosfstools
+          python3 --version
+          brotli --version
+          resize2fs -V 2>&1 | head -1 || true
+
+      - name: Doctor
+        run: sudo -E python3 port.py doctor
+
+      - name: Show profile
+        run: python3 port.py status "${{ inputs.profile }}"
+
+      - name: Fetch inputs
+        env:
+          GSI_URL: ${{ inputs.gsi_url }}
+          GSI_SHA256: ${{ inputs.gsi_sha256 }}
+          DONOR_URL: ${{ inputs.donor_url }}
+          DONOR_SHA256: ${{ inputs.donor_sha256 }}
+        run: |
+          set -eux
+          args=()
+          [ -n "$GSI_URL" ] && args+=(--gsi-url "$GSI_URL")
+          [ -n "$GSI_SHA256" ] && args+=(--gsi-sha256 "$GSI_SHA256")
+          [ -n "$DONOR_URL" ] && args+=(--donor-url "$DONOR_URL")
+          [ -n "$DONOR_SHA256" ] && args+=(--donor-sha256 "$DONOR_SHA256")
+          python3 port.py fetch "${{ inputs.profile }}" "${args[@]}"
+
+      - name: Compatibility pre-flight
+        id: probe
+        run: |
+          set +e
+          sudo -E python3 port.py probe "${{ inputs.profile }}" --props
+          code=$?
+          set -e
+          # 0 = likely bootable, 2 = blocking findings. Both are valid outcomes;
+          # the verdict is the point of the run.
+          if [ "$code" -gt 2 ]; then exit "$code"; fi
+
+      - name: Build
+        if: inputs.mode == 'build'
+        run: sudo -E python3 port.py build "${{ inputs.profile }}" --props
+
+      - name: Verify the package end to end
+        if: inputs.mode == 'build'
+        run: |
+          set -eux
+          pkg=$(ls -1 "$PORTENGINE_OUT"/*.zip | head -1)
+          sudo -E python3 port.py verify "$pkg" --profile "${{ inputs.profile }}" --full
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "## portengine · ${{ inputs.profile }}"
+            echo
+            if ls -1 "$PORTENGINE_OUT"/*.BOOT-STATUS.txt >/dev/null 2>&1; then
+              sed -n '1,40p' "$PORTENGINE_OUT"/*.BOOT-STATUS.txt
+            else
+              echo "No package was produced. See the run log and the artifacts."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ inputs.profile }}-${{ github.run_number }}
+          path: |
+            /mnt/portengine/logs/*.log
+            /mnt/portengine/work/*/*-facts.json
+            /mnt/portengine/work/*/probe-result.json
+            /mnt/portengine/out/*.BOOT-STATUS.*
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload package
+        if: inputs.mode == 'build'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.profile }}-${{ github.run_number }}
+          path: |
+            /mnt/portengine/out/*.zip
+            /mnt/portengine/out/*.zip.sha256
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish release
+        if: inputs.mode == 'build' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          tag="${{ inputs.release_tag }}"
+          [ -n "$tag" ] || tag="${{ inputs.profile }}-${{ github.run_number }}"
+          pkg=$(ls -1 "$PORTENGINE_OUT"/*.zip | head -1)
+          python3 port.py publish "$pkg" --tag "$tag" --split --repo "$GITHUB_REPOSITORY"

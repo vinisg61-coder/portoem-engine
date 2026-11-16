@@ -1,0 +1,111 @@
+name: split-input
+
+# GitHub refuses release assets above 2 GiB. GSI images (~3.4 GB) and donor ROMs
+# (~2.5 GB) are both well past that, so they are shipped as numbered volumes.
+#
+# Run this once per oversized input. It downloads the archive, splits it into
+# release-sized volumes, publishes them, and prints the exact TOML to paste into
+# the profile so `build` can reassemble the file on every run.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Direct download link of the GSI/donor archive"
+        required: true
+      tag:
+        description: "Release tag to publish the volumes under (e.g. donor-a52sxq)"
+        required: true
+      key:
+        description: "Profile table to emit TOML for"
+        type: choice
+        options: [donor, gsi]
+        default: donor
+      sha256:
+        description: "Optional expected SHA-256 of the whole archive"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  split:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PORTENGINE_INPUTS: /mnt/portengine/inputs
+      PORTENGINE_LOGS: /mnt/portengine/logs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Free disk space
+        run: |
+          set -eux
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache /usr/share/swift
+          sudo apt-get clean
+          df -h /
+
+      - name: Download the archive
+        run: |
+          set -eux
+          mkdir -p /mnt/portengine/inputs
+          name=$(basename "${URL%%\?*}")
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import sys, urllib.request
+          sys.path.insert(0, ".")
+          from engine import fetch
+          from pathlib import Path
+          import os
+          url = os.environ["URL"]
+          dest = Path("/mnt/portengine/inputs") / (url.split("?")[0].rsplit("/", 1)[-1])
+          fetch.download(url, dest, expected_sha256=os.environ.get("SHA256", ""))
+          print(f"{dest} {dest.stat().st_size:,} bytes")
+          PY
+        env:
+          URL: ${{ inputs.url }}
+          SHA256: ${{ inputs.sha256 }}
+
+      - name: Split and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          python3 port.py parts "/mnt/portengine/inputs/$NAME" \
+            --tag "${{ inputs.tag }}" \
+            --key "${{ inputs.key }}" \
+            --repo "$GITHUB_REPOSITORY"
+
+      - name: Summarise
+        env:
+          TAG: ${{ inputs.tag }}
+          KEY: ${{ inputs.key }}
+        run: |
+          {
+            echo "## Split input published as \`$TAG\`"
+            echo
+            echo "Paste this into \`profiles/\` (inside \`[$KEY]\`):"
+            echo
+            echo '```toml'
+            python3 - <<'PY'
+          import json, os, pathlib
+          manifests = sorted(pathlib.Path("/mnt/portengine/inputs").glob("*.manifest.json"))
+          if not manifests:
+              raise SystemExit("no manifest was written")
+          data = json.loads(manifests[-1].read_text())
+          print("parts = [")
+          for part in data["parts"]:
+              print(f'    "gh:{os.environ["TAG"]}/{part["name"]}",')
+          print("]")
+          print(f'size = {data["size"]}')
+          print(f'sha256 = "{data["sha256"]}"')
+          PY
+            echo '```'
+            echo
+            echo "Then commit the profile and run the **build** workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
