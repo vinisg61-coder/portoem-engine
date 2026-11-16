@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from engine import patches as patchlib  # noqa: E402
+from engine import build as buildlib
 from engine import fetch as fetchlib  # noqa: E402
 from engine import profile as profilelib  # noqa: E402
 from engine import publish as publishlib  # noqa: E402
@@ -179,6 +180,29 @@ class SplitTests(unittest.TestCase):
                              if item["name"] == part.name))
         finally:
             publishlib.ASSET_LIMIT = old_limit
+
+
+class BuildSelectionTests(unittest.TestCase):
+    """Selecting work for a partition must not touch the image or the disk."""
+
+    def test_props_are_selected_for_their_own_partition(self):
+        """Regression: an ``if`` before the ``for`` that binds the variable."""
+        prop_patch = patchlib.Patch(
+            id="props", title="sets a vendor prop", target="vendor",
+            props=(patchlib.PropOp(key="persist.demo", value="1", partition="vendor"),
+                   patchlib.PropOp(key="ro.demo", value="1", partition="system")))
+        vendor = buildlib.apply_partition_patches(
+            None, Path("unused.img"), "vendor", [prop_patch], dry_run=True)
+        self.assertEqual(vendor, [])
+        system = buildlib.apply_partition_patches(
+            None, Path("unused.img"), "system", [prop_patch], dry_run=True)
+        self.assertEqual(system, [])
+
+    def test_a_patch_with_nothing_for_this_partition_is_skipped(self):
+        plain = patchlib.Patch(id="plain", title="no work", target="system")
+        self.assertEqual(
+            buildlib.apply_partition_patches(
+                None, Path("unused.img"), "vendor", [plain], dry_run=True), [])
 
 
 class DownloadTests(unittest.TestCase):

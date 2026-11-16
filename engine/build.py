@@ -179,8 +179,8 @@ def apply_partition_patches(profile, image: Path, part: str, selected: list[patc
                             *, dry_run: bool = False) -> list[tuple[patchlib.FileOp, str]]:
     """Drop files into one partition. Returns (op, patch id) pairs applied."""
     work = [(patch, op) for patch in selected if patch.target == part for op in patch.files]
-    props = [(patch, prop) for patch in selected if prop.partition == part
-             for prop in patch.props]
+    props = [(patch, prop) for patch in selected
+             for prop in patch.props if prop.partition == part]
     if not work and not props:
         return []
 
