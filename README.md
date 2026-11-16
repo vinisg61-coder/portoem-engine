@@ -24,6 +24,7 @@ GitHub runner. Your machine is only used to edit a profile and push.
 - [Boot verdicts](#boot-verdicts)
 - [Workflows](#workflows)
 - [The release and artifact model](#the-release-and-artifact-model)
+- [Flashing](#flashing)
 - [The patch system](#the-patch-system)
 - [Profiles](#profiles)
 - [Compatibility probe](#compatibility-probe)
@@ -208,13 +209,46 @@ file itself. Two supported routes:
 
 `fetch` fails immediately when neither a donor URL nor donor volumes exist, so a
 missing donor costs seconds instead of a 3.3 GB GSI download. The reference
-profile ships with `[donor] url` empty for that reason — supply it per run with
-the `donor_url` input or commit it after the first split.
+profile pins the published volumes, so a plain dispatch of `build.yml` works
+with no extra inputs.
+
+### Flashing
+
+The package is a **block-based OTA**, not a fastboot bundle: it contains
+`<part>.new.dat.br` + `<part>.transfer.list` per dynamic partition, the device
+images, and an `updater-script` that calls `update_dynamic_partitions` and
+`block_image_update`. Flash it from a recovery that supports dynamic partitions
+(TWRP, LineageOS recovery, or the vendor recovery of the donor device):
+
+```sh
+# 1. copy the ZIP to the phone, then in recovery: Apply update → From storage
+#    or over USB:
+adb sideload PORT-<profile>-<status>.zip
+```
+
+Notes that save a confusing hour:
+
+* **The device images are for the donor device.** A port replaces `system`,
+  `product`, `vendor` and `odm`; `boot`, `dtbo` and `vendor_boot` come from the
+  donor ROM and only match that device. This is why `device_assert` in the
+  profile must equal the phone you flash.
+* **Verify before flashing.** Compare the ZIP against the published
+  `.sha256`, and read the `.BOOT-STATUS.txt` sidecar: only `BOOT-VERIFIED`
+  claims a hash booted on hardware.
+* **`LIKELY-BOOTS` is an experiment, not a promise.** Keep a full backup of the
+  current super/vendor partitions so you can roll back with fastboot.
+* After the first boot, `first-boot` and `recovery-marker` only matter if you
+  flashed a build that needed them — re-flashing the same ZIP is safe.
 
 ### Disk space
 
-`ubuntu-latest` offers ~14 GB on `/`, which is not enough. `build.yml` deletes
-preinstalled SDKs and points all scratch directories at `/mnt`:
+`ubuntu-latest` (Ubuntu 26.04 today) leaves ~47 GB free on `/` once the
+preinstalled SDKs are deleted, and the build workspace lives in the checkout
+(`work/`, `out/`, `inputs/`, `logs/`). No scratch volume is mounted: `/mnt` on
+these runners is the same filesystem as `/`, so moving there saves nothing.
+
+The directories honour environment overrides if you ever do need to relocate
+them on a self-hosted runner:
 
 ```
 PORTENGINE_WORK     scratch images
@@ -223,6 +257,11 @@ PORTENGINE_INPUTS   downloaded GSI / donor
 PORTENGINE_CACHE    downloaded patch archives
 PORTENGINE_LOGS     logs
 ```
+
+Recent `sudo` builds ignore `-E`, so workflows pass the variables a privileged
+step actually needs with `sudo env VAR=value python3 port.py …`. Logging and
+directory creation degrade to console/`best-effort` instead of failing when a
+directory is owned by another user.
 
 ---
 
