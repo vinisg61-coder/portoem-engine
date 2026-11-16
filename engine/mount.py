@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from zipfile import ZipFile
@@ -188,21 +189,47 @@ def materialize(base_zip: ZipFile, part: str, target: Path) -> Path:
     return target
 
 
-def write_partition(zip_out: ZipFile, part: str, image: Path) -> int:
-    """Write a full-image transfer list plus its brotli payload into the ZIP."""
+def write_partition(zip_out: ZipFile, part: str, image: Path, *,
+                    allow_padding: bool = False) -> int:
+    """Write a full-image transfer list plus its brotli payload into the ZIP.
+
+    ``allow_padding`` lets the ext4 filesystem be smaller than the image file
+    (donor partitions are written at their declared size and usually carry
+    trailing padding). Only the filesystem itself is packaged, because the
+    transfer list declares exactly those blocks.
+    """
     require_tools("brotli")
-    blocks = filesystem_size(image) // BLOCK
+    blocks = filesystem_size(image, allow_padding=allow_padding) // BLOCK
+    payload = blocks * BLOCK
     ranges = [f"new 2,{start},{min(start + 1024, blocks)}"
               for start in range(0, blocks, 1024)]
     zip_out.writestr(f"{part}.transfer.list",
                      "\n".join(["4", str(blocks), "0", "0", *ranges, ""]))
     zip_out.writestr(f"{part}.patch.dat", b"")
-    info = zip_out.open(f"{part}.new.dat.br", "w", force_zip64=blocks * BLOCK >= 2 ** 31)
+    if image.stat().st_size < payload:
+        raise LinuxError(f"{part}: image is shorter than its declared blocks")
+    info = zip_out.open(f"{part}.new.dat.br", "w", force_zip64=payload >= 2 ** 31)
     with info as dest, image.open("rb") as data:
-        encoder = subprocess.Popen(["brotli", "-q", "3", "-c"], stdin=data,
-                                   stdout=subprocess.PIPE)
-        assert encoder.stdout is not None
+        encoder = subprocess.Popen(["brotli", "-q", "3", "-c"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        assert encoder.stdin is not None and encoder.stdout is not None
+
+        def feed() -> None:
+            remaining = payload
+            try:
+                while remaining > 0:
+                    block = data.read(min(4 * 1024 * 1024, remaining))
+                    if not block:
+                        break
+                    encoder.stdin.write(block)
+                    remaining -= len(block)
+            finally:
+                encoder.stdin.close()
+
+        supplier = threading.Thread(target=feed, daemon=True)
+        supplier.start()
         shutil.copyfileobj(encoder.stdout, dest, 4 * 1024 * 1024)
+        supplier.join()
         if encoder.wait():
             raise LinuxError(f"brotli failed for {part}")
     return blocks

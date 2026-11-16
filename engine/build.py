@@ -347,7 +347,7 @@ def build(profile, *, dry_run: bool = False, scan_props: bool = False) -> Path:
     partitions = [("system", system_image), ("product", product_image)]
     partitions += [(part, image) for part, image in vendor_images.items()]
     for name, image in partitions:
-        sizes[name] = mount.filesystem_size(image)
+        sizes[name] = mount.filesystem_size(image, allow_padding=True)
     used = sum(sizes[name] for name, _ in partitions)
     if used > limit:
         raise BuildError(f"partitions need {used:,} bytes, super holds {limit:,}")

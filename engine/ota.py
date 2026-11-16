@@ -96,7 +96,7 @@ def write_package(
                 copy_entry(base, result, name)
             for name, image in plan.partitions:
                 log.info(f"packaging {name} ({plan.partition_sizes[name]:,} bytes)")
-                write_partition(result, name, image)
+                write_partition(result, name, image, allow_padding=True)
             for name in sorted(rewritten):
                 copy_entry(base, result, name)
         with ZipFile(temporary) as check:
