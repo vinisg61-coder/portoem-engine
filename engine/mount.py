@@ -209,18 +209,34 @@ def write_partition(zip_out: ZipFile, part: str, image: Path) -> int:
 
 
 def transfer_blocks(base_zip: ZipFile, part: str) -> tuple[int, int]:
-    """Return (declared blocks, covered blocks) for a transfer list."""
+    """Return (declared blocks, blocks filled by the payload) for a transfer list.
+
+    Only ``new`` and ``zero`` operations carry data; ``erase`` marks ranges the
+    installer may clear and legitimately starts anywhere (donor packages use it
+    to punch holes), so it is validated but not counted.
+    """
     lines = base_zip.read(f"{part}.transfer.list").decode().splitlines()
-    if lines[0] != "4":
-        raise LinuxError(f"unexpected transfer-list version for {part}: {lines[0]}")
+    if not lines or lines[0] != "4":
+        raise LinuxError(f"unexpected transfer-list version for {part}: {lines[:1]}")
+    declared = int(lines[1])
     covered = 0
     for line in lines[4:]:
-        operation, extent = line.split()
-        count, *bounds = map(int, extent.split(","))
+        if not line.strip():
+            continue
+        fields = line.split()
+        if len(fields) != 2:
+            raise LinuxError(f"invalid operation for {part}: {line}")
+        operation, extent = fields
+        if operation not in ("new", "zero", "erase"):
+            raise LinuxError(f"unknown operation '{operation}' for {part}: {line}")
+        values = [int(piece) for piece in extent.split(",")]
+        count, bounds = values[0], values[1:]
         if count != len(bounds) or count % 2:
             raise LinuxError(f"invalid extent list for {part}: {line}")
         for start, end in zip(bounds[::2], bounds[1::2]):
-            if start != covered or end <= start:
-                raise LinuxError(f"transfer list does not cover {part} in order at {start}")
-            covered = end
-    return int(lines[1]), covered
+            if start < 0 or end <= start or end > declared:
+                raise LinuxError(
+                    f"{part}: extent {start}-{end} falls outside {declared:,} blocks")
+            if operation != "erase":
+                covered += end - start
+    return declared, covered

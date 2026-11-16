@@ -144,14 +144,19 @@ def split_product(profile, system_image: Path) -> Path | None:
 
 
 def build_vendor(profile, donor_zip: str) -> dict[str, Path]:
-    """Reconstruct the donor partitions that patches may touch."""
+    """Reconstruct every donor partition the package has to ship.
+
+    The op list removes all groups and re-adds only what we ship, so each
+    dynamic partition must be present: silently omitting one would delete it,
+    and copying the donor's triplet for an untouched one would ship its old
+    layout anyway.
+    """
     work = build_work(profile.id)
     images: dict[str, Path] = {}
-    targets = {patch.target for patch in patchlib.select(profile).selected}
-    for part in ("vendor", "odm"):
+    wanted = [name for name in profile.donor.dynamic
+              if name not in ("system", "product")]
+    for part in wanted:
         image = work / f"{part}.img"
-        if part not in targets and part != "vendor":
-            continue
         if image.is_file():
             images[part] = image
             continue
@@ -337,11 +342,13 @@ def build(profile, *, dry_run: bool = False, scan_props: bool = False) -> Path:
                       if line.startswith("add_group ")), "samsung_dynamic_partitions")
 
     sizes = dict(donor_sizes)
-    sizes["system"] = mount.filesystem_size(system_image)
-    sizes["product"] = mount.filesystem_size(product_image)
+    # Every partition whose image we build or patch is packaged from that image:
+    # copying the donor's triplet instead would ship the unpatched vendor.
     partitions = [("system", system_image), ("product", product_image)]
-    used = sum(sizes[name] for name, _ in partitions) + sum(
-        donor_sizes[name] for name in donor_sizes if name not in {"system", "product"})
+    partitions += [(part, image) for part, image in vendor_images.items()]
+    for name, image in partitions:
+        sizes[name] = mount.filesystem_size(image)
+    used = sum(sizes[name] for name, _ in partitions)
     if used > limit:
         raise BuildError(f"partitions need {used:,} bytes, super holds {limit:,}")
 
@@ -359,11 +366,12 @@ def build(profile, *, dry_run: bool = False, scan_props: bool = False) -> Path:
         install_hooks=hooks,
     )
 
-    rewritten = {f"{part}.{suffix}" for part in vendor_images
-                 for suffix in ("transfer.list", "new.dat.br", "patch.dat")}
+    # The donor's own triplets are dropped, not copied: these partitions are
+    # regenerated from the images above (and the donor list may contain erase
+    # ranges that no longer describe our layout).
     skip = {"dynamic_partitions_op_list", f"{UPDATER}/updater-script",
             "META-INF/com/android/metadata", "META-INF/com/android/metadata.pb"}
-    skip |= {f"{part}.{suffix}" for part in ("system", "product")
+    skip |= {f"{part}.{suffix}" for part, _ in partitions
              for suffix in ("transfer.list", "new.dat.br", "patch.dat")}
     passthrough = {name for name in names if name not in skip}
 
@@ -377,7 +385,7 @@ def build(profile, *, dry_run: bool = False, scan_props: bool = False) -> Path:
     out_path.unlink(missing_ok=True)
     log.step(f"writing {out_path.name}")
     digest = write_package(donor_zip, out_path, plan,
-                           passthrough=passthrough, rewritten=rewritten)
+                           passthrough=passthrough, rewritten=set())
 
     final, final_digest = _finalise(profile, out_path, digest, patch_set, findings, applied_ops)
     return final

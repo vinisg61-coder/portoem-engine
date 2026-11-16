@@ -12,11 +12,13 @@ splitting logic.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 from engine import patches as patchlib  # noqa: E402
 from engine import build as buildlib
 from engine import fetch as fetchlib  # noqa: E402
+from engine import mount as mountlib
 from engine import profile as profilelib  # noqa: E402
 from engine import publish as publishlib  # noqa: E402
 from engine import verdict as verdictlib  # noqa: E402
@@ -203,6 +206,42 @@ class BuildSelectionTests(unittest.TestCase):
         self.assertEqual(
             buildlib.apply_partition_patches(
                 None, Path("unused.img"), "vendor", [plain], dry_run=True), [])
+
+
+class TransferListTests(unittest.TestCase):
+    """Transfer-list validation, including the shapes real donor ROMs use."""
+
+    def _zip(self, listing: str):
+        handle = io.BytesIO()
+        with zipfile.ZipFile(handle, "w") as archive:
+            archive.writestr("vendor.transfer.list", listing)
+        handle.seek(0)
+        return zipfile.ZipFile(handle)
+
+    def test_a_full_new_image_covers_every_block(self):
+        listing = "4\n2048\n0\n0\nnew 2,0,1024\nnew 2,1024,2048\n"
+        declared, covered = mountlib.transfer_blocks(self._zip(listing), "vendor")
+        self.assertEqual((declared, covered), (2048, 2048))
+
+    def test_donor_lists_with_erase_and_zero_are_accepted(self):
+        """Regression: a donor list starting with `erase 4,174190,...`."""
+        listing = ("4\n180000\n0\n0\n"
+                   "erase 4,174190,176000,177000,178000\n"
+                   "new 2,0,140000\n"
+                   "zero 2,140000,180000\n")
+        declared, covered = mountlib.transfer_blocks(self._zip(listing), "vendor")
+        self.assertEqual((declared, covered), (180000, 180000))
+
+    def test_a_short_list_is_reported(self):
+        listing = "4\n2048\n0\n0\nnew 2,0,1024\n"
+        declared, covered = mountlib.transfer_blocks(self._zip(listing), "vendor")
+        self.assertEqual(declared, 2048)
+        self.assertNotEqual(declared, covered)
+
+    def test_an_extent_past_the_end_is_rejected(self):
+        listing = "4\n1024\n0\n0\nnew 2,0,4096\n"
+        with self.assertRaises(mountlib.LinuxError):
+            mountlib.transfer_blocks(self._zip(listing), "vendor")
 
 
 class DownloadTests(unittest.TestCase):
