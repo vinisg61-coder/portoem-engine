@@ -77,14 +77,14 @@ jobs:
           brotli --version
           resize2fs -V 2>&1 | head -1 || true
 
-      # NOTE: recent sudo builds ignore -E, so every privileged engine command
-      # passes the variables it needs explicitly (env VAR=value) instead of
-      # relying on the environment surviving across sudo.
+      # Every engine command runs as root: loop mounts and ext4 tools need it,
+      # and a single owner for work/, out/ and logs/ avoids permission stalls
+      # (recent sudo ignores -E, so pass variables with `sudo env VAR=value`).
       - name: Doctor
         run: sudo python3 port.py doctor
 
       - name: Show profile
-        run: python3 port.py status "${{ inputs.profile }}"
+        run: sudo python3 port.py status "${{ inputs.profile }}"
 
       - name: Fetch inputs
         env:

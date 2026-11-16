@@ -46,7 +46,15 @@ def ensure_dirs() -> None:
 
 
 def build_work(profile_id: str) -> Path:
-    """Per-profile scratch space, wipes nothing by itself."""
+    """Per-profile scratch space, wipes nothing by itself.
+
+    Creation is best-effort: read-only commands (``status``, ``patches --list``)
+    must still work when the directory belongs to another user, e.g. a checkout
+    where a privileged step already ran.
+    """
     directory = WORK / profile_id
-    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     return directory
