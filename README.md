@@ -179,6 +179,11 @@ upload is detected at download time rather than after flashing.
 **End users** should follow the manifest and verify the hash of the reassembled
 ZIP. **CI** only needs the profile to point at the volumes.
 
+**Private repositories** keep working: release assets then require a token, so
+`build.yml` exports `GH_TOKEN: ${{ github.token }}` for `fetch`. The engine
+resolves the asset through the API (the plain download URL answers 404 for a
+private asset) and drops the token as soon as GitHub redirects to storage.
+
 ### Getting a local-only ROM into CI
 
 A GSI usually has a public direct link. A donor ROM often lives only on your
