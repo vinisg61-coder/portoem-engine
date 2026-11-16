@@ -110,8 +110,11 @@ def check(*, full: bool = False) -> bool:
                  "gh: URLs cannot be expanded outside Actions")
 
     log.step("working tree")
-    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True)
-    if tracked.returncode == 0:
+    try:
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True)
+    except OSError:
+        tracked = None
+    if tracked is not None and tracked.returncode == 0:
         leaked = [line for line in tracked.stdout.splitlines()
                   if REFUSED_TRACKED.match(line)]
         if leaked:
@@ -119,7 +122,7 @@ def check(*, full: bool = False) -> bool:
         else:
             log.ok("no scratch directories are tracked")
     else:
-        log.info("not a git checkout; skipped the tracking check")
+        log.info("git is unavailable; skipped the tracking check")
 
     if full:
         log.step("patch stores")

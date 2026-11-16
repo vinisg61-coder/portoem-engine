@@ -221,8 +221,10 @@ def quick(profile) -> list[Finding]:
 
     donor = profile.donor_archive
     if not donor.is_file():
-        findings.append(Finding("DONOR_MISSING", "blocker", "donor ROM not found",
-                                "set donor.local or donor.url in the profile"))
+        findings.append(Finding(
+            "DONOR_MISSING", "blocker", "donor ROM not found",
+            "set [donor] url (or parts) in the profile, or pass --donor-url; "
+            "the split-input workflow publishes a local ROM as release volumes"))
         return findings
 
     with ZipFile(donor) as archive:
