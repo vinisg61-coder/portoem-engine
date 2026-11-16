@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine import build as buildlib
 from engine import doctor, fetch, log, patches as patchlib, probe, profile as profilelib
+from engine import gh as ghlib
 from engine import lint as lintlib
 from engine import publish as publishlib
 from engine import scaffold, verify as verifylib, verdict as verdictlib
@@ -231,6 +232,29 @@ def cmd_mark_verified(args) -> int:
     return 0
 
 
+def cmd_upload(args) -> int:
+    artifact = Path(args.artifact)
+    if not artifact.is_file():
+        log.fail(f"no such file: {artifact}")
+        return 2
+    if args.split or artifact.stat().st_size > publishlib.ASSET_LIMIT:
+        log.step(f"splitting {artifact.name} ({artifact.stat().st_size:,} bytes)")
+        result = publishlib.publish_parts(
+            artifact, tag=args.tag, repo=args.repo, toml_key="parts")
+        log.block(f"Paste this inside [{args.key}] in the profile:\n\n```toml\n"
+                  + result["toml"] + "\n```")
+        return 0
+    try:
+        uploaded = ghlib.publish_assets(
+            [artifact], tag=args.tag,
+            repo=args.repo or patchlib.repository(), notes=args.notes)
+    except ghlib.GitHubError as error:
+        log.fail(str(error))
+        return 1
+    log.ok("uploaded: " + ", ".join(uploaded))
+    return 0
+
+
 def cmd_publish(args) -> int:
     package = Path(args.package)
     if not package.is_file():
@@ -256,10 +280,11 @@ def cmd_parts(args) -> int:
         artifact,
         tag=args.tag,
         repo=args.repo,
-        toml_key=args.key,
+        toml_key="parts",
     )
     log.block(json.dumps({k: v for k, v in result.items() if k != "toml"}, indent=2))
-    log.block("\nPaste this into the profile:\n\n```toml\n" + result["toml"] + "\n```")
+    log.block(f"\nPaste this inside [{args.key}] in the profile:\n\n```toml\n"
+              + result["toml"] + "\n```")
     return 0
 
 
@@ -418,6 +443,17 @@ def main(argv: list[str] | None = None) -> int:
     parts_cmd.add_argument("--repo", default="")
     parts_cmd.add_argument("--key", default="parts", help="profile key to emit (parts/gsi/donor)")
     parts_cmd.set_defaults(func=cmd_parts)
+
+    upload_cmd = sub.add_parser(
+        "upload", help="upload a file to a release without the gh CLI")
+    upload_cmd.add_argument("artifact")
+    upload_cmd.add_argument("--tag", required=True)
+    upload_cmd.add_argument("--repo", default="", help="owner/name (default: registry)")
+    upload_cmd.add_argument("--split", action="store_true",
+                            help="split past 1.9 GiB into volumes plus a manifest")
+    upload_cmd.add_argument("--key", default="parts", help="profile key in the emitted snippet")
+    upload_cmd.add_argument("--notes", default="")
+    upload_cmd.set_defaults(func=cmd_upload)
 
     build_cmd = sub.add_parser("build", help="build the flashable port")
     build_cmd.add_argument("profile")

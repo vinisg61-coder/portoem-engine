@@ -14,11 +14,16 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import gh as ghlib
 from . import log
-from .patches import digest
+from .patches import digest, repository as _repository
 from .paths import OUT
 
 ASSET_LIMIT = 1900 * 1024 * 1024  # stay clear of the 2 GiB hard cap
+
+
+def _default_repo(repo: str) -> str:
+    return repo or _repository()
 
 
 def _write_manifest(package: Path, parts: list[Path], total_sha: str) -> Path:
@@ -101,12 +106,19 @@ def publish(
     else:
         arguments = []
 
-    notes = str(notes_file) if notes_file and notes_file.is_file() else None
-    created = _gh("release", "create", tag, *assets, *arguments,
-                  *(("--notes-file", notes) if notes else ("--notes", f"Build {tag}")))
-    if not created:
-        # Release probably exists already: upload into it.
-        _gh("release", "upload", tag, *assets, "--clobber", *arguments)
+    notes_path = str(notes_file) if notes_file and notes_file.is_file() else None
+    notes_text = (notes_file.read_text(encoding="utf-8")
+                  if notes_file and notes_file.is_file() else f"Build {tag}")
+    if shutil.which("gh"):
+        created = _gh("release", "create", tag, *assets, *arguments,
+                      *(("--notes-file", notes_path) if notes_path
+                        else ("--notes", notes_text)))
+        if not created:
+            # The release probably exists already: upload into it.
+            _gh("release", "upload", tag, *assets, "--clobber", *arguments)
+    else:
+        ghlib.publish_assets([Path(asset) for asset in assets],
+                             tag=tag, repo=repo or _repository(), notes=notes_text)
 
     result = {
         "tag": tag,
@@ -160,11 +172,15 @@ def publish_parts(
     manifest = _write_manifest(artifact, parts, checksum)
     assets = [str(part) for part in parts] + [str(manifest)]
 
+    notes = f"Split input {artifact.name} ({len(parts)} volumes)"
     arguments = [f"--repo={repo}"] if repo else []
-    created = _gh("release", "create", tag, *assets, *arguments,
-                  "--notes", f"Split input {artifact.name} ({len(parts)} volumes)")
-    if not created:
-        _gh("release", "upload", tag, *assets, "--clobber", *arguments)
+    if shutil.which("gh"):
+        created = _gh("release", "create", tag, *assets, *arguments, "--notes", notes)
+        if not created:
+            _gh("release", "upload", tag, *assets, "--clobber", *arguments)
+    else:
+        ghlib.publish_assets([Path(asset) for asset in assets], tag=tag,
+                             repo=_default_repo(repo), notes=notes)
 
     snippet = ",\n    ".join(
         f'"gh:{tag}/{part.name}"' for part in parts)

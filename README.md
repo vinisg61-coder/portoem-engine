@@ -189,10 +189,17 @@ file itself. Two supported routes:
    **split-input** with that URL and a tag such as `donor-a52sxq`. It downloads
    the archive on a runner, splits it, publishes the volumes and prints the
    `parts = [...]` block to paste into `[donor]`.
-2. **The ROM is only local**: upload it once to any host that serves direct
-   links (a private bucket with a presigned URL works), then use route 1. The
-   runner needs to be able to download it; nothing else about your machine is
-   involved.
+2. **The ROM is only local**: publish it once from any machine with a token —
+   this uploads only, it does not build:
+
+   ```sh
+   GH_TOKEN=<token> python3 port.py upload /path/to/ROM.zip \
+       --tag donor-a52sxq --split --repo you/portoem-engine
+   ```
+
+   It splits the archive into ≤1.9 GiB volumes, writes the manifest and prints
+   the same `parts = [...]` block. No `gh` CLI and no Linux tools are needed;
+   splitting is plain file I/O. After that the build runs entirely on GitHub.
 
 `fetch` fails immediately when neither a donor URL nor donor volumes exist, so a
 missing donor costs seconds instead of a 3.3 GB GSI download. The reference
@@ -390,8 +397,13 @@ port.py build       <profile> [--props]
 port.py verify      <pkg.zip> --profile <profile> [--full]
 port.py publish     <pkg.zip> --tag <tag> [--split] [--repo owner/name]
 port.py parts       <archive> --tag <tag> [--key donor|gsi] [--repo owner/name]
+port.py upload      <file> --tag <tag> [--split] [--repo owner/name]
 port.py mark-verified <profile> [pkg] [--sha256 …] [--notes …] [--date …]
 ```
+
+`publish`, `parts` and `upload` use the `gh` CLI when it is installed and fall
+back to the REST API otherwise, so a token in `GH_TOKEN` is enough. That is how a
+local-only ROM gets published as release volumes without a build machine.
 
 Exit codes: `0` success, `1` environment/tooling problem, `2` invalid input or a
 blocking finding.
