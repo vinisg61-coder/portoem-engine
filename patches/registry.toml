@@ -22,8 +22,9 @@
 # oem / devices are filters: empty means "any".
 
 [meta]
-# Set this once to "owner/repo" so gh: URLs also work outside GitHub Actions.
-repository = ""
+# Used to expand ``gh:<tag>/<file>`` references outside GitHub Actions.
+repository = "vinisg61-coder/portoem-engine"
+
 
 [patch.boot-bpf]
 title = "BPF loader, netd, connectivity and camera metadata for a 5.4 kernel"

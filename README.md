@@ -38,7 +38,10 @@ GitHub runner. Your machine is only used to edit a profile and push.
 ## Quick start
 
 1. **Fork or create** a repository from this one, named `portoem-engine`.
-2. Edit `patches/registry.toml` → `[meta] repository = "you/portoem-engine"`.
+   This one lives at `vinisg61-coder/portoem-engine`; `patches/registry.toml`
+   already points at it.
+2. If you rename or fork it, edit `patches/registry.toml` →
+   `[meta] repository = "you/portoem-engine"`.
    This only lets `gh:` URLs expand outside Actions; inside Actions
    `GITHUB_REPOSITORY` is used automatically.
 3. Open **Actions → build → Run workflow** and fill in:
