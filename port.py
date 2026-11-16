@@ -184,6 +184,10 @@ def cmd_patches(args) -> int:
             marker = "selected" if patch.id in patch_set.ids else "        "
             cache = "cached" if patch.is_cached() else "remote" if patch.archive_url else "absent"
             log.info(f"{marker} {patch.id:<20} {patch.boot_impact:<12} {cache:<7} {patch.title}")
+            if getattr(args, "urls", False):
+                source = (patchlib.expand_source(patch.archive_url)
+                          if patch.archive_url else "(committed archive only)")
+                log.info(f"{'':<34}{source}")
         return 0
 
     if args.pack:
@@ -411,6 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     patches_cmd = sub.add_parser("patches", help="list, inspect, pack and download patches")
     patches_cmd.add_argument("profile")
     patches_cmd.add_argument("--list", action="store_true", help="show the whole registry")
+    patches_cmd.add_argument("--urls", action="store_true",
+                             help="with --list, print the resolved download URL per patch")
     patches_cmd.add_argument("--fetch", action="store_true", help="download what is missing")
     patches_cmd.add_argument("--pack", action="store_true",
                              help="bundle each selected store into patches/archives")

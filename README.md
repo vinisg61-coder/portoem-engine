@@ -438,7 +438,7 @@ port.py status      <profile>            # inputs, patches, last verdict
 port.py lint        [--full]             # repo self-check (runs in CI)
 port.py fetch       <profile> [--gsi-url …] [--donor-url …] [--from path]
 port.py probe       <profile> [--quick] [--props]
-port.py patches     <profile> [--list] [--fetch] [--pack --tag patches-v1]
+port.py patches     <profile> [--list [--urls]] [--fetch] [--pack --tag patches-v1]
 port.py build       <profile> [--props]
 port.py verify      <pkg.zip> --profile <profile> [--full]
 port.py publish     <pkg.zip> --tag <tag> [--split] [--repo owner/name]
