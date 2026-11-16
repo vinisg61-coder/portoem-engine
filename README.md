@@ -207,7 +207,7 @@ Two supported routes:
      -f sha256=2842e697…ef64
    ```
 
-   Or from the Actions tab: **split-input → Run workflow**. The printed block
+   Or from the Actions tab: **split-input** -> **Run workflow**. The printed block
    goes into the profile verbatim; nothing else changes.
 2. **The ROM is only local**: publish it once from any machine with a token —
    this uploads only, it does not build:
